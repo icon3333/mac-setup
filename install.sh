@@ -38,7 +38,7 @@ read_menu_key() {
         ' ') menu_key=space ;;
         q|Q) menu_key=cancel ;;
         $'\e')
-            if ! IFS= read -rsn 1 -t 1 escape; then
+            if ! IFS= read -rsn 1 -t 1 escape || [[ $escape == $'\e' ]]; then
                 menu_key=cancel
             elif [[ $escape == '[' || $escape == O ]]; then
                 IFS= read -rsn 1 -t 1 escape || return 0
@@ -52,11 +52,27 @@ read_menu_key() {
                     u:13|u:13\;1) menu_key=enter ;;
                     u:32|u:32\;1) menu_key=space ;;
                     u:27|u:27\;1) menu_key=cancel ;;
+                    u:99\;5) exit 130 ;;
                 esac
             fi
             ;;
     esac
     return 0
+}
+
+run_keyboard_ui() {
+    local start=${2-} stop=${3-} status=0
+    if [[ ${TERM:-} == xterm-ghostty ]]; then
+        # Ask Ghostty to distinguish Escape from the start of an arrow sequence.
+        start+=$'\e[>1u'
+        stop=$'\e[<u'"$stop"
+    fi
+    trap 'printf "%s" "$stop"' EXIT
+    printf '%s' "$start"
+    "$1" || status=$?
+    printf '%s' "$stop"
+    trap - EXIT
+    return "$status"
 }
 
 show_menu_row() {
@@ -152,7 +168,7 @@ print_statuses() {
 
 main() {
     local arch macos brew_default brew_bin index _name cask app bundle_id min_macos required_arch _rest
-    local menu_status=0 actionable=0 result=0
+    local actionable=0 result=0
     local -a selected status
 
     if [[ $(/usr/bin/uname -s) != Darwin ]]; then
@@ -174,12 +190,7 @@ main() {
     if [[ $arch == arm64 ]]; then brew_default=/opt/homebrew/bin/brew; fi
     brew_bin=$(find_brew)
 
-    trap 'printf "\033[?1049l"' EXIT
-    printf '\033[?1049h'
-    select_tools || menu_status=$?
-    printf '\033[?1049l'
-    trap - EXIT
-    if [[ $menu_status != 0 ]]; then
+    if ! run_keyboard_ui select_tools $'\e[?1049h' $'\e[?1049l'; then
         printf 'No changes made.\n'
         return 0
     fi
@@ -215,7 +226,7 @@ main() {
         return "$result"
     fi
     print_statuses 'Install plan'
-    if ! confirm_install; then
+    if ! run_keyboard_ui confirm_install; then
         printf 'No changes made.\n'
         return 0
     fi

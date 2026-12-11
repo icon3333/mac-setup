@@ -109,6 +109,12 @@ run("app-only selection adds Homebrew", SELECT + UP + " " + "\n" + CONFIRM, exis
 run("decline before bootstrap", ALL + "q", existing_brew=False, markers=("No changes made",))
 run("empty selection, then cancel", SELECT + "\nq",
     markers=("Select at least one tool", "No changes made"))
+run("two rapid Esc presses cancel", SELECT + "\x1b\x1b",
+    markers=("No changes made",))
+run("Ghostty uses unambiguous Esc and restores the keyboard mode", SELECT + "\x1b[27u",
+    TERM="xterm-ghostty", markers=("\x1b[>1u", "\x1b[<u", "No changes made"))
+run("Ghostty Ctrl+C still interrupts and restores the terminal", "\x1b[99;5u",
+    expected_status=130, TERM="xterm-ghostty", markers=("\x1b[<u", "\x1b[?1049l"))
 run("skip an existing manual app and a Brew install", ALL + CONFIRM,
     installed=("ghostty",), TEST_MANUAL_APP="1", expected_calls=basis[:2],
     markers=("already installed",))
