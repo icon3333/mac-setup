@@ -13,6 +13,10 @@ catalog=(
     'OpenCode Desktop|opencode-desktop|OpenCode.app|ai.opencode.desktop|13|'
 )
 
+profile_files=([1]=vorssaint/settings.plist [4]=ghostty/config.ghostty)
+profile_url=https://icon3333.github.io/mac-setup/configs
+ghostty_font=font-jetbrains-mono-nerd-font
+
 find_brew() {
     local path
     path=$(command -v "$brew_default") || path=$(command -v brew) || return 1
@@ -133,14 +137,91 @@ select_tools() {
 
 confirm_install() {
     local menu_key
+    if [[ -n $profile_names ]]; then
+        printf '\n[ ] Apply my settings: %s (Space to toggle)\n' "$profile_names"
+        if [[ ${profile_ready[4]} == 1 ]]; then
+            printf '    Ghostty settings also add JetBrains Mono Nerd Font (and Homebrew if needed).\n'
+        fi
+    fi
     printf '\nEnter Install   Esc Cancel\n'
     while read_menu_key; do
         case "$menu_key" in
             enter) return 0 ;;
             cancel) return 1 ;;
+            space)
+                [[ -n $profile_names ]] || continue
+                apply_profiles=$((1 - apply_profiles))
+                if [[ $apply_profiles == 1 ]]; then
+                    printf '[x] Apply my settings: %s\n' "$profile_names"
+                else
+                    printf '[ ] Apply my settings: %s\n' "$profile_names"
+                fi
+                ;;
         esac
     done
     return 1
+}
+
+profile_conflicts() {
+    local relative=$1 candidate
+    local -a candidates
+    case "$relative" in
+        ghostty/*)
+            local mac_path="$HOME/Library/Application Support/com.mitchellh.ghostty"
+            candidates=("$config_root/ghostty/config.ghostty" "$config_root/ghostty/config"
+                "$mac_path/config.ghostty" "$mac_path/config")
+            ;;
+        vorssaint/*)
+            candidates=("$config_root/$relative" "$HOME/Library/Preferences/com.vorssaint.utils.plist")
+            ;;
+    esac
+    for candidate in "${candidates[@]}"; do
+        [[ -e $candidate || -L $candidate ]] && return 0
+    done
+    return 1
+}
+
+install_profile_file() (
+    local relative=$1 destination="$config_root/$1" temporary
+    local directory=${destination%/*}
+    umask 077
+    /bin/mkdir -p "$directory" || return 1
+    temporary=$(/usr/bin/mktemp "$directory/.mac-setup.XXXXXX") || return 1
+    trap '/bin/rm -f "$temporary"' EXIT
+    /usr/bin/curl -fsSL --proto '=https' -o "$temporary" "$profile_url/$relative" || exit 1
+    [[ -s $temporary ]] || exit 1
+    if [[ $relative == *.plist ]]; then /usr/bin/plutil -lint "$temporary" >/dev/null || exit 1; fi
+    if profile_conflicts "$relative"; then exit 2; fi
+    /bin/mv -n "$temporary" "$destination" || exit 1
+    if [[ -e $temporary ]]; then exit 2; fi
+)
+
+apply_profile_for_app() {
+    local index=$1 relative=${profile_files[$1]} profile_result=0
+    local name=${catalog[$1]%%|*}
+    case "${status[index]}" in
+        installed|'already installed') ;;
+        *) printf '  %s settings: app unavailable (skipped)\n' "$name"; return 0 ;;
+    esac
+    if profile_conflicts "$relative"; then
+        printf '  %s settings: existing settings kept\n' "$name"
+        return 0
+    fi
+    if [[ $relative == ghostty/* ]]; then
+        if [[ -z $brew_bin ]] || {
+            ! "$brew_bin" list --cask "$ghostty_font" >/dev/null 2>&1 &&
+                ! "$brew_bin" install --cask "$ghostty_font"
+        }; then
+            printf '  %s settings: failed to install JetBrains Mono Nerd Font\n' "$name"
+            return 1
+        fi
+    fi
+    install_profile_file "$relative" || profile_result=$?
+    case "$profile_result" in
+        0) printf '  %s settings: applied\n' "$name" ;;
+        2) printf '  %s settings: existing settings kept\n' "$name" ;;
+        *) printf '  %s settings: could not apply the profile\n' "$name"; return 1 ;;
+    esac
 }
 
 app_is_installed() {
@@ -168,8 +249,10 @@ print_statuses() {
 
 main() {
     local arch macos brew_default brew_bin index _name cask app bundle_id min_macos required_arch _rest
-    local actionable=0 result=0
-    local -a selected status
+    local actionable=0 result=0 apply_profiles=0 profile_names=''
+    local config_root=${XDG_CONFIG_HOME:-$HOME/.config}
+    local -a selected status profile_ready
+    if [[ $config_root != /* ]]; then config_root=$HOME/.config; fi
 
     if [[ $(/usr/bin/uname -s) != Darwin ]]; then
         printf 'Mac Setup runs on macOS only.\n' >&2
@@ -221,7 +304,17 @@ main() {
             actionable=1
         fi
     fi
-    if [[ $actionable == 0 ]]; then
+    for index in "${!profile_files[@]}"; do
+        case "${status[index]}" in
+            'already installed'|'will install')
+                if ! profile_conflicts "${profile_files[index]}"; then
+                    profile_ready[index]=1
+                    profile_names+="${profile_names:+, }${catalog[index]%%|*}"
+                fi
+                ;;
+        esac
+    done
+    if [[ $actionable == 0 && -z $profile_names ]]; then
         print_statuses 'Result'
         return "$result"
     fi
@@ -231,6 +324,10 @@ main() {
         return 0
     fi
 
+    if [[ $apply_profiles == 1 && ${profile_ready[4]} == 1 && -z $brew_bin ]]; then
+        selected[0]=1
+        status[0]='will install'
+    fi
     if [[ ${status[0]} == 'will install' ]]; then
         if install_brew; then
             status[0]='installed'
@@ -252,6 +349,12 @@ main() {
             result=1
         fi
     done
+    if [[ $apply_profiles == 1 ]]; then
+        printf '\nApp settings\n'
+        for index in "${!profile_ready[@]}"; do
+            apply_profile_for_app "$index" || result=1
+        done
+    fi
     print_statuses 'Result'
     return "$result"
 }
