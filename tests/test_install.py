@@ -3,6 +3,7 @@ from pathlib import Path
 import pty
 import subprocess
 from tempfile import TemporaryDirectory
+import tty
 
 SCRIPT = Path(__file__).resolve().parents[1] / "install.sh"
 INSTALLER = "https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh"
@@ -69,6 +70,8 @@ def run(scenario, keys, expected_status=0, expected_calls=(), existing_brew=True
         for keys in (keys, *repeats):
             master, slave = pty.openpty()
             try:
+                # Queue individual keystrokes, not canonical input lines.
+                tty.setcbreak(slave)
                 os.write(master, keys.encode())
                 result = subprocess.run(
                     ["/bin/bash", str(SCRIPT)], stdin=slave, capture_output=True,
@@ -86,28 +89,36 @@ def run(scenario, keys, expected_status=0, expected_calls=(), existing_brew=True
 
 
 basis = ("install vorssaint", "install tinycast", "install localsend", "install ghostty")
-run("fresh full setup, then rerun", "1\ny\n", existing_brew=False,
-    repeats=("1\ny\n",), expected_calls=(f"download {INSTALLER}", "bootstrap", *basis),
+DOWN = "\x1b[B"
+UP = "\x1b[A"
+ALL = "\n"
+SELECT = DOWN + "\n"
+CONFIRM = "\n"
+
+run("fresh full setup, then rerun", ALL + CONFIRM, existing_brew=False,
+    repeats=(ALL,), expected_calls=(f"download {INSTALLER}", "bootstrap", *basis),
     markers=("Result",))
-run("select multiple, deduplicate, retry bad selection", "2\n42\n6, 4 6\ny\n",
+run("navigate both directions, toggle, then confirm",
+    SELECT + "\x1b[167;5u" + UP + " " + DOWN * 4 + "\x1b[32u" + UP + "  " + "\n" + CONFIRM,
     expected_calls=("install localsend", "install opencode-desktop"),
-    markers=("Choose numbers",))
-run("Homebrew only", "2\n1\ny\n", existing_brew=False,
+    markers=("Space toggle", "Install plan"))
+run("Homebrew only", SELECT + " " + "\n" + CONFIRM, existing_brew=False,
     expected_calls=(f"download {INSTALLER}", "bootstrap"))
-run("app-only selection adds Homebrew", "2\n6\ny\n", existing_brew=False,
+run("app-only selection adds Homebrew", SELECT + UP + " " + "\n" + CONFIRM, existing_brew=False,
     expected_calls=(f"download {INSTALLER}", "bootstrap", "install opencode-desktop"))
-run("decline before bootstrap", "1\nn\n", existing_brew=False, markers=("No changes made",))
-run("empty selection", "2\n\n", markers=("No changes made",))
-run("skip an existing manual app and a Brew install", "1\ny\n",
+run("decline before bootstrap", ALL + "q", existing_brew=False, markers=("No changes made",))
+run("empty selection, then cancel", SELECT + "\nq",
+    markers=("Select at least one tool", "No changes made"))
+run("skip an existing manual app and a Brew install", ALL + CONFIRM,
     installed=("ghostty",), TEST_MANUAL_APP="1", expected_calls=basis[:2],
     markers=("already installed",))
-run("older Apple Silicon still installs compatible apps", "1\ny\n", expected_status=1,
+run("older Apple Silicon still installs compatible apps", ALL + CONFIRM, expected_status=1,
     TEST_MACOS="15.7", expected_calls=(basis[0], basis[2], basis[3]),
     markers=("Tinycast: requires macOS 26+",))
-run("Intel skips ARM-only apps", "1\ny\n", expected_status=1, TEST_ARCH="x86_64",
+run("Intel skips ARM-only apps", ALL + CONFIRM, expected_status=1, TEST_ARCH="x86_64",
     expected_calls=basis[2:], markers=("requires Apple silicon",))
-run("continue after a failed package", "1\ny\n", expected_status=1, TEST_FAIL_CASK="tinycast",
+run("continue after a failed package", ALL + CONFIRM, expected_status=1, TEST_FAIL_CASK="tinycast",
     expected_calls=basis, markers=("Tinycast: installation failed", "Ghostty: installed"))
-run("failed bootstrap blocks dependent apps", "1\ny\n", expected_status=1,
+run("failed bootstrap blocks dependent apps", ALL + CONFIRM, expected_status=1,
     existing_brew=False, TEST_DOWNLOAD_FAIL="1", expected_calls=(f"download {INSTALLER}",),
     markers=("Homebrew: installation failed", "Homebrew unavailable"))

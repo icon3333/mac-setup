@@ -12,10 +12,11 @@ curl -fsSL https://icon3333.github.io/mac-setup/install.sh | /bin/bash
 
 The command runs the script from the public GitHub repository and opens the menu. You can [read the source on GitHub](install.sh) first. Use a native Terminal session on Apple silicon (without Rosetta).
 
+- Use **↑ / ↓** to move and **Enter** to open an option.
 - **Install all** selects Homebrew, Vorssaint, Tinycast, LocalSend, and Ghostty.
-- **Select individual tools** accepts several numbers, such as `3 4 6`. OpenCode Desktop is available here as an extra.
+- In **Select individual tools**, press **Space** to check or uncheck any app and **Enter** to review. OpenCode Desktop is available here as an extra.
 
-The script shows the plan before installing anything. Press `y` to continue or Enter to cancel. If you select an app and Homebrew is missing, the script adds it to the plan. Homebrew's official installer may ask for your Mac administrator password or install Apple's Command Line Tools. Follow Homebrew's “Next steps” if you want `brew` available in new Terminal windows.
+The script shows the plan before installing anything. Press **Enter** to install, or **Esc** (or `q`) to cancel. If you select an app and Homebrew is missing, the script adds it to the plan. Homebrew's official installer may ask for your Mac administrator password or install Apple's Command Line Tools. Follow Homebrew's “Next steps” if you want `brew` available in new Terminal windows.
 
 ## Compatibility and repeat runs
 

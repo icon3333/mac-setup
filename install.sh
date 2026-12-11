@@ -1,6 +1,7 @@
 #!/bin/bash
 
 trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # Display name | Homebrew cask | App bundle | Bundle identifier | Minimum macOS | Apple silicon only
 catalog=(
@@ -28,39 +29,102 @@ install_brew() {
     brew_bin=$(find_brew)
 }
 
+read_menu_key() {
+    local character escape parameters=''
+    menu_key=other
+    IFS= read -rsn 1 character || return 1
+    case "$character" in
+        ''|$'\r') menu_key=enter ;;
+        ' ') menu_key=space ;;
+        q|Q) menu_key=cancel ;;
+        $'\e')
+            if ! IFS= read -rsn 1 -t 1 escape; then
+                menu_key=cancel
+            elif [[ $escape == '[' || $escape == O ]]; then
+                IFS= read -rsn 1 -t 1 escape || return 0
+                while [[ $escape == [0-9\;:] ]]; do
+                    parameters+=$escape
+                    IFS= read -rsn 1 -t 1 escape || return 0
+                done
+                case "$escape:$parameters" in
+                    A:*) menu_key=up ;;
+                    B:*) menu_key=down ;;
+                    u:13|u:13\;1) menu_key=enter ;;
+                    u:32|u:32\;1) menu_key=space ;;
+                    u:27|u:27\;1) menu_key=cancel ;;
+                esac
+            fi
+            ;;
+    esac
+    return 0
+}
+
+show_menu_row() {
+    if [[ $1 == "$2" ]]; then
+        printf '  \033[7m > %s \033[0m\n' "$3"
+    else
+        printf '     %s\n' "$3"
+    fi
+}
+
 select_tools() {
-    local choice number index valid
-    local -a numbers
-    printf '\nMac Setup\n\n  1) Install all — essentials\n  2) Select individual tools\n\n'
+    local menu_key cursor=0 index checkbox message=''
+    local count=${#catalog[@]}
     while true; do
-        read -r -p 'Choose 1 or 2 (Enter to quit): ' choice || return 1
-        case "$choice" in
-            1) selected=(1 1 1 1 1 0); return 0 ;;
-            2) break ;;
-            '') return 1 ;;
+        printf '\033[H\033[2J\nMac Setup\n\n'
+        show_menu_row "$cursor" 0 'Install all — essentials'
+        show_menu_row "$cursor" 1 'Select individual tools'
+        printf '\n↑/↓ Move   Enter Continue   Esc Cancel\n'
+        read_menu_key || return 1
+        case "$menu_key" in
+            up|down) cursor=$((1 - cursor)) ;;
+            enter)
+                if [[ $cursor == 0 ]]; then
+                    selected=(1 1 1 1 1 0)
+                    return 0
+                fi
+                break
+                ;;
+            cancel) return 1 ;;
         esac
     done
-    printf '\nEssentials:\n'
-    for index in 0 1 2 3 4 5; do
-        if [[ $index == 5 ]]; then printf '\nOptional:\n'; fi
-        printf '  %s) %s\n' "$((index + 1))" "${catalog[index]%%|*}"
-    done
+    cursor=0
+    selected=(0 0 0 0 0 0)
     while true; do
-        printf '\n'
-        read -r -p 'Choose numbers (e.g. 3 4 6; Enter to quit): ' choice || return 1
-        IFS=' ' read -r -a numbers <<< "${choice//,/ }"
-        [[ ${#numbers[@]} -gt 0 ]] || return 1
-        selected=(0 0 0 0 0 0)
-        valid=1
-        for number in "${numbers[@]}"; do
-            case "$number" in
-                [1-6]) selected[number-1]=1 ;;
-                *) valid=0; break ;;
-            esac
+        printf '\033[H\033[2J\nSelect individual tools\n\nEssentials\n'
+        for index in "${!catalog[@]}"; do
+            if [[ $index == 5 ]]; then printf '\nOptional\n'; fi
+            checkbox='[ ]'
+            if [[ ${selected[index]} == 1 ]]; then checkbox='[x]'; fi
+            show_menu_row "$cursor" "$index" "$checkbox ${catalog[index]%%|*}"
         done
-        [[ $valid == 1 ]] && return 0
-        printf 'Use only the numbers 1 to 6.\n'
+        printf '\n↑/↓ Move   Space toggle   Enter Review   Esc Cancel\n'
+        if [[ -n $message ]]; then printf '%s\n' "$message"; fi
+        read_menu_key || return 1
+        message=''
+        case "$menu_key" in
+            up) cursor=$(((cursor + count - 1) % count)) ;;
+            down) cursor=$(((cursor + 1) % count)) ;;
+            space) selected[cursor]=$((1 - selected[cursor])) ;;
+            enter)
+                [[ ${selected[*]} == *1* ]] && return 0
+                message='Select at least one tool.'
+                ;;
+            cancel) return 1 ;;
+        esac
     done
+}
+
+confirm_install() {
+    local menu_key
+    printf '\nEnter Install   Esc Cancel\n'
+    while read_menu_key; do
+        case "$menu_key" in
+            enter) return 0 ;;
+            cancel) return 1 ;;
+        esac
+    done
+    return 1
 }
 
 app_is_installed() {
@@ -88,7 +152,7 @@ print_statuses() {
 
 main() {
     local arch macos brew_default brew_bin index _name cask app bundle_id min_macos required_arch _rest
-    local answer actionable=0 result=0
+    local menu_status=0 actionable=0 result=0
     local -a selected status
 
     if [[ $(/usr/bin/uname -s) != Darwin ]]; then
@@ -110,7 +174,12 @@ main() {
     if [[ $arch == arm64 ]]; then brew_default=/opt/homebrew/bin/brew; fi
     brew_bin=$(find_brew)
 
-    if ! select_tools; then
+    trap 'printf "\033[?1049l"' EXIT
+    printf '\033[?1049h'
+    select_tools || menu_status=$?
+    printf '\033[?1049l'
+    trap - EXIT
+    if [[ $menu_status != 0 ]]; then
         printf 'No changes made.\n'
         return 0
     fi
@@ -146,8 +215,7 @@ main() {
         return "$result"
     fi
     print_statuses 'Install plan'
-    printf '\n'
-    if ! read -r -p 'Proceed? [y/N] ' answer || [[ $answer != [yY] ]]; then
+    if ! confirm_install; then
         printf 'No changes made.\n'
         return 0
     fi
