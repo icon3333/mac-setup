@@ -177,4 +177,12 @@ main() {
     return "$result"
 }
 
-main
+# When Bash receives this script through a pipe, read menu input from Terminal.
+if [[ -t 0 ]]; then
+    main
+elif { : </dev/tty; } 2>/dev/null; then
+    main </dev/tty
+else
+    printf 'Open Terminal to run Mac Setup.\n' >&2
+    exit 1
+fi

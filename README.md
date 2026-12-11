@@ -7,15 +7,10 @@ Set up the essentials on a new Mac from Terminal. The menu runs from one script 
 Paste this into macOS Terminal, as your normal user:
 
 ```sh
-(
-  setup="$(/usr/bin/mktemp -t mac-setup)" || exit 1
-  trap '/bin/rm -f "$setup"' EXIT
-  /usr/bin/curl -fsSL --proto '=https' https://raw.githubusercontent.com/icon3333/mac-setup/main/install.sh -o "$setup" &&
-    /bin/bash "$setup"
-)
+curl -fsSL https://icon3333.github.io/mac-setup/install.sh | /bin/bash
 ```
 
-The command downloads the script to a temporary file before running it. You can [read the source on GitHub](install.sh) first. Use a native Terminal session on Apple silicon (without Rosetta).
+The command runs the script from the public GitHub repository and opens the menu. You can [read the source on GitHub](install.sh) first. Use a native Terminal session on Apple silicon (without Rosetta).
 
 - **Install all** selects Homebrew, Vorssaint, Tinycast, LocalSend, and Ghostty.
 - **Select individual tools** accepts several numbers, such as `3 4 6`. OpenCode Desktop is available here as an extra.
